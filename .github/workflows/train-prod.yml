@@ -65,9 +65,25 @@ jobs:
 
           echo "job_name=$JOB_NAME" >> "$GITHUB_OUTPUT"
 
-      - name: Stream prod training job
+      - name: Wait for prod training job
         run: |
-          az ml job stream --name "${{ steps.train.outputs.job_name }}"
+          JOB_NAME="${{ steps.train.outputs.job_name }}"
+
+          # Log streaming can fail with "binascii.Error: Incorrect padding" even
+          # though the job keeps running, so don't fail on it; poll status instead.
+          az ml job stream --name "$JOB_NAME" || echo "Log streaming failed; polling job status instead."
+
+          while true; do
+            STATUS=$(az ml job show --name "$JOB_NAME" --query status -o tsv)
+            echo "$(date -u +%H:%M:%S) job status: $STATUS"
+            case "$STATUS" in
+              Completed) break ;;
+              Failed|Canceled|NotResponding)
+                echo "Azure ML job ended with status: $STATUS" >&2
+                exit 1 ;;
+            esac
+            sleep 30
+          done
 
       - name: Download prod training outputs
         id: download
